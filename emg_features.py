@@ -39,8 +39,16 @@ def find_segments(labels):
     return [(int(s), int(e), int(labels[s])) for s, e in zip(starts, ends)]
 
 
+def distinct_samples(window):
+    """Drop rows that repeat the previous row, leaving one row per real sample."""
+    changed = np.any(window[1:] != window[:-1], axis=1)
+    return window[np.concatenate([[True], changed])]
+
+
 def extract_features(window):
     """Hudgins time-domain features for a (samples, channels) window."""
+    # Repeated rows give zero differences, which would hide most slope sign changes.
+    window = distinct_samples(window)
     diff = np.diff(window, axis=0)
     mav = np.mean(np.abs(window), axis=0)
     rms = np.sqrt(np.mean(window ** 2, axis=0))

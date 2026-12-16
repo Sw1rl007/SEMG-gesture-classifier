@@ -30,6 +30,11 @@ KEEP_CLASSES = {1, 2, 3, 4, 5, 6}
 TEST_FRACTION = 0.2
 RANDOM_SEED = 42
 N_TREES = 300
+# Reduced forest for a microcontroller (ESP32-S3)
+SMALL_TREES = 20
+SMALL_DEPTH = 8
+# Per node in a flat C array: feature (1 B) + float threshold (4 B) + two child indices (8 B)
+BYTES_PER_NODE = 13
 
 
 def build_dataset(data_dir):
@@ -57,8 +62,13 @@ def build_dataset(data_dir):
     return X, y, groups, series
 
 
-def new_forest():
-    return RandomForestClassifier(n_estimators=N_TREES, n_jobs=-1, random_state=RANDOM_SEED)
+def new_forest(n_trees=N_TREES, max_depth=None):
+    return RandomForestClassifier(n_estimators=n_trees, max_depth=max_depth,
+                                  n_jobs=-1, random_state=RANDOM_SEED)
+
+
+def new_small_forest():
+    return new_forest(SMALL_TREES, SMALL_DEPTH)
 
 
 def new_lda():
@@ -128,15 +138,21 @@ def main():
     save_feature_importance(models["Random Forest"],
                             os.path.join(OUTPUT_DIR, "feature_importance.png"))
 
-    cv = {"LDA": [], "Random Forest": []}
+    makers = {"LDA": new_lda, "Random Forest": new_forest, "Small forest": new_small_forest}
+    cv = {name: [] for name in makers}
     for fold, (tr, te) in enumerate(GroupKFold(n_splits=5).split(X, y, groups), 1):
-        for name, make in [("LDA", new_lda), ("Random Forest", new_forest)]:
+        for name, make in makers.items():
             model = make().fit(X[tr], y[tr])
             cv[name].append(scores(y[te], model.predict(X[te])))
-        print(f"Fold {fold}: LDA {cv['LDA'][-1][0]:.1%}, Random Forest {cv['Random Forest'][-1][0]:.1%}")
+        print(f"Fold {fold}: " + ", ".join(f"{name} {s[-1][0]:.1%}" for name, s in cv.items()))
     for name, s in cv.items():
         mean, std = np.mean(s, axis=0), np.std(s, axis=0)
         print(f"Cross-subject {name}: {format_scores(mean)} (accuracy +/- {std[0]:.1%})")
+
+    small = new_small_forest().fit(X, y)
+    nodes = sum(tree.tree_.node_count for tree in small.estimators_)
+    print(f"Small forest ({SMALL_TREES} trees, depth {SMALL_DEPTH}): {nodes} nodes, "
+          f"about {nodes * BYTES_PER_NODE / 1024:.0f} KB as C arrays")
 
     # Upper bound: train and test on the same person (recording 1 -> recording 2).
     within = []

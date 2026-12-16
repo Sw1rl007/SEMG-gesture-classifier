@@ -10,37 +10,38 @@ Paper: Lobov et al., *Latent Factors Limiting the Performance of sEMG-Interfaces
 
 The data is not included in this repository. Download it from the UCI page and unzip it so the subject folders sit in `EMG_data_for_gestures-master/01` … `/36` next to the scripts.
 
-Rows are timestamped about 1 ms apart (median step 1 ms), but the EMG values only change about 100 times per second; each value repeats for roughly 10 rows. Window lengths below are therefore given in time: a 200-row window covers 200 ms and contains about 20 distinct samples.
+Rows are timestamped about 1 ms apart (median step 1 ms), but the EMG values only change about 100 times per second; each value repeats for roughly 10 rows. Window lengths below are therefore given in time: a 200-row window covers 200 ms and contains about 20 distinct samples. Features are computed on those distinct samples, because the repeated rows produce zero differences that hide most slope sign changes (SSC averaged 4.2 per window on raw rows and 12.7 on distinct samples).
 
 ## Method
 
 1. Drop class 0 (unlabelled pauses) and class 7 (extended palm, recorded for only 2 subjects).
 2. Split each recording into segments of constant label and slide a 200 ms window (100 ms step) inside each segment.
-3. Compute six time-domain features per channel (MAV, RMS, WL, ZC, SSC, VAR), giving 48 features per window.
-4. Train a Random Forest (300 trees). LDA is trained as a baseline.
+3. Remove repeated rows from each window, then compute six time-domain features per channel (MAV, RMS, WL, ZC, SSC, VAR), giving 48 features per window.
+4. Train a Random Forest (300 trees). LDA is trained as a baseline, and a small forest (20 trees, depth 8) is evaluated as a microcontroller-sized option.
 5. Evaluate on subjects not seen during training (GroupShuffleSplit and 5-fold GroupKFold by subject), then fit the final model on all subjects.
 
 Splitting by subject matters. Adjacent windows overlap by 50% and each subject's signals look alike, so a random split leaks test data into training and inflates the score.
 
 ## Results
 
-All numbers are printed by `train_emg_model.py`.
+All numbers in this section are produced by `train_emg_model.py`.
 
 | Model | Evaluation | Accuracy | Macro-F1 | Accuracy without rest |
 |---|---|---|---|---|
-| LDA | 8 held-out subjects | 77.7% | 0.774 | 73.3% |
-| Random Forest | 8 held-out subjects | 83.5% | 0.835 | 80.3% |
-| LDA | 5-fold by subject | 79.7% ± 4.8% | 0.797 | 76.2% |
-| Random Forest | 5-fold by subject | 83.1% ± 5.0% | 0.832 | 80.6% |
-| Random Forest | Within subject (recording 1 → 2) | 92.5% ± 6.6% | | |
+| LDA | 8 held-out subjects | 78.0% | 0.778 | 73.8% |
+| Random Forest | 8 held-out subjects | 83.2% | 0.833 | 80.1% |
+| LDA | 5-fold by subject | 80.3% ± 4.7% | 0.803 | 77.1% |
+| Random Forest | 5-fold by subject | 83.4% ± 4.7% | 0.834 | 81.0% |
+| Small forest (20 trees, depth 8) | 5-fold by subject | 82.3% ± 5.6% | 0.823 | 79.8% |
+| Random Forest | Within subject (recording 1 → 2) | 93.1% ± 6.1% | | |
 
-Rest is recognised almost perfectly (recall 0.996), which lifts overall accuracy, so the "without rest" column is the fairer measure of the five active gestures. The gap between cross-subject and within-subject accuracy shows how much EMG patterns differ between people.
+Rest is recognised almost perfectly (recall 0.994), which lifts overall accuracy, so the "without rest" column is the fairer measure of the five active gestures. The gap between cross-subject and within-subject accuracy shows how much EMG patterns differ between people.
 
-Most errors fall into pairs of movements that are driven by the same muscles:
+Most errors in the held-out confusion matrix (`outputs/confusion_matrix.png`) fall into pairs of movements that are driven by the same muscles:
 
-- Wrist flexion and ulnar deviation (16.5% and 15.0% confused each way) both rely on flexor carpi ulnaris.
-- Wrist extension → radial deviation (13.2%): both use the radial wrist extensors, extensor carpi radialis longus and brevis.
-- Radial deviation → fist (16.5%): a power grip also activates the radial wrist extensors, which hold the wrist steady while the fingers flex.
+- Radial deviation → fist (19.2%): a power grip activates the radial wrist extensors, which hold the wrist steady while the fingers flex.
+- Wrist flexion and ulnar deviation (17.6% and 15.0% confused each way) both rely on flexor carpi ulnaris.
+- Wrist extension → radial deviation (12.5%): both use the radial wrist extensors, extensor carpi radialis longus and brevis.
 
 ## Usage
 
@@ -64,7 +65,7 @@ The saved model is trained on all 36 subjects, so running `predict_gesture.py` o
 
 ## Next steps
 
-Apply the same pipeline to recordings from my own six-channel ESP32-S3 EMG system. The model has to be retrained on that data, since the sensors, channel count and sample rate differ. A smaller forest (20 trees, depth 8) reaches about 82% here and fits in roughly 70 KB, which is small enough to run on the microcontroller.
+Apply the same pipeline to recordings from my own six-channel ESP32-S3 EMG system. The model has to be retrained on that data, since the sensors, channel count and sample rate differ. The small forest in the results table has 5,528 nodes, about 70 KB as C arrays (13 bytes per node, also printed by the script), which is small enough to run on the microcontroller.
 
 ## Files
 

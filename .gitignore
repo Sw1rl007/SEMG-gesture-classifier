@@ -1,0 +1,10 @@
+.venv/
+.venv-*/
+__pycache__/
+*.zip
+docs/
+
+# download separately, see README
+EMG_data_for_gestures-master/
+archive*/
+outputs/*.joblib

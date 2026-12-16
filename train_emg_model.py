@@ -13,7 +13,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 from sklearn.discriminant_analysis import LinearDiscriminantAnalysis
 from sklearn.ensemble import RandomForestClassifier
-from sklearn.metrics import accuracy_score, classification_report, ConfusionMatrixDisplay
+from sklearn.metrics import accuracy_score, classification_report, ConfusionMatrixDisplay, f1_score
 from sklearn.model_selection import GroupKFold, GroupShuffleSplit
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
@@ -37,25 +37,44 @@ def build_dataset(data_dir):
     if not files:
         raise FileNotFoundError(f"No data files found in {data_dir}")
 
-    all_X, all_y, all_groups = [], [], []
+    all_X, all_y, all_groups, all_series = [], [], [], []
     for path in files:
         subject = int(os.path.basename(os.path.dirname(path)))
+        series = int(os.path.basename(path)[0])  # files start with 1_ or 2_
         signals, labels = load_recording(path)
         X, y = make_windows(signals, labels, KEEP_CLASSES)
         all_X.append(X)
         all_y.append(y)
         all_groups.append(np.full(len(y), subject))
+        all_series.append(np.full(len(y), series))
 
     X = np.vstack(all_X)
     y = np.concatenate(all_y)
     groups = np.concatenate(all_groups)
+    series = np.concatenate(all_series)
     print(f"{len(files)} files, {len(np.unique(groups))} subjects, "
           f"{X.shape[0]} windows x {X.shape[1]} features")
-    return X, y, groups
+    return X, y, groups, series
 
 
 def new_forest():
     return RandomForestClassifier(n_estimators=N_TREES, n_jobs=-1, random_state=RANDOM_SEED)
+
+
+def new_lda():
+    return make_pipeline(StandardScaler(), LinearDiscriminantAnalysis())
+
+
+def scores(y_true, y_pred):
+    """Accuracy, macro-F1, and accuracy on the five active gestures (rest left out)."""
+    active = y_true != 1
+    return (accuracy_score(y_true, y_pred),
+            f1_score(y_true, y_pred, average="macro"),
+            accuracy_score(y_true[active], y_pred[active]))
+
+
+def format_scores(s):
+    return f"accuracy {s[0]:.1%}, macro-F1 {s[1]:.3f}, active gestures {s[2]:.1%}"
 
 
 def save_confusion_matrix(y_true, y_pred, path):
@@ -87,7 +106,7 @@ def save_feature_importance(model, path, top_n=20):
 
 def main():
     os.makedirs(OUTPUT_DIR, exist_ok=True)
-    X, y, groups = build_dataset(DATA_DIR)
+    X, y, groups, series = build_dataset(DATA_DIR)
 
     # Split by subject so no person appears in both train and test.
     splitter = GroupShuffleSplit(n_splits=1, test_size=TEST_FRACTION, random_state=RANDOM_SEED)
@@ -96,27 +115,37 @@ def main():
     X_test, y_test = X[test_idx], y[test_idx]
     print(f"Test subjects: {sorted(np.unique(groups[test_idx]).tolist())}")
 
-    models = {
-        "LDA": make_pipeline(StandardScaler(), LinearDiscriminantAnalysis()),
-        "Random Forest": new_forest(),
-    }
+    models = {"LDA": new_lda(), "Random Forest": new_forest()}
+    predictions = {}
     for name, model in models.items():
-        model.fit(X_train, y_train)
-        print(f"{name}: {accuracy_score(y_test, model.predict(X_test)):.1%}")
+        predictions[name] = model.fit(X_train, y_train).predict(X_test)
+        print(f"{name}: {format_scores(scores(y_test, predictions[name]))}")
 
-    forest = models["Random Forest"]
-    y_pred = forest.predict(X_test)
+    y_pred = predictions["Random Forest"]
     print(classification_report(y_test, y_pred, digits=3,
                                 target_names=[GESTURE_NAMES[c] for c in sorted(KEEP_CLASSES)]))
     save_confusion_matrix(y_test, y_pred, os.path.join(OUTPUT_DIR, "confusion_matrix.png"))
-    save_feature_importance(forest, os.path.join(OUTPUT_DIR, "feature_importance.png"))
+    save_feature_importance(models["Random Forest"],
+                            os.path.join(OUTPUT_DIR, "feature_importance.png"))
 
-    scores = []
+    cv = {"LDA": [], "Random Forest": []}
     for fold, (tr, te) in enumerate(GroupKFold(n_splits=5).split(X, y, groups), 1):
+        for name, make in [("LDA", new_lda), ("Random Forest", new_forest)]:
+            model = make().fit(X[tr], y[tr])
+            cv[name].append(scores(y[te], model.predict(X[te])))
+        print(f"Fold {fold}: LDA {cv['LDA'][-1][0]:.1%}, Random Forest {cv['Random Forest'][-1][0]:.1%}")
+    for name, s in cv.items():
+        mean, std = np.mean(s, axis=0), np.std(s, axis=0)
+        print(f"Cross-subject {name}: {format_scores(mean)} (accuracy +/- {std[0]:.1%})")
+
+    # Upper bound: train and test on the same person (recording 1 -> recording 2).
+    within = []
+    for subject in np.unique(groups):
+        tr = (groups == subject) & (series == 1)
+        te = (groups == subject) & (series == 2)
         model = new_forest().fit(X[tr], y[tr])
-        scores.append(accuracy_score(y[te], model.predict(X[te])))
-        print(f"Fold {fold}: {scores[-1]:.1%}")
-    print(f"Cross-subject accuracy: {np.mean(scores):.1%} +/- {np.std(scores):.1%}")
+        within.append(accuracy_score(y[te], model.predict(X[te])))
+    print(f"Within-subject Random Forest: {np.mean(within):.1%} +/- {np.std(within):.1%}")
 
     final_model = new_forest().fit(X, y)
     model_path = os.path.join(OUTPUT_DIR, "emg_gesture_model.joblib")

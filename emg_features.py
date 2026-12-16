@@ -14,7 +14,9 @@ GESTURE_NAMES = {
     6: "ulnar deviation",
 }
 
-# ~1 kHz sampling, so 200 samples = 200 ms
+# Rows are timestamped ~1 ms apart, but the Myo values only update ~100 times/s
+# (each value repeats for ~10 rows). A 200-row window spans 200 ms and holds
+# about 20 distinct samples.
 WINDOW_SIZE = 200
 STEP_SIZE = 100
 
